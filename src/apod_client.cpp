@@ -11,28 +11,7 @@
 #include <unistd.h>
 #include <gio/gio.h>
 #include <thread>
-
-// Parse config file
-nlohmann::json ApodClient::parseConf(){
-    std::string filePath = "./config.json";
-    std::ifstream file(filePath);
-
-    if (!file.is_open()) {
-        std::cerr << "Error opening file: " + filePath << std::endl;
-        std::exit(EXIT_FAILURE);
-    }
-
-    std::string line;
-    std::string configtxt;
-    while(getline(file, line)){
-        configtxt += line;
-    };
-
-    file.close(); 
-    
-    nlohmann::json j = nlohmann::json::parse(configtxt);
-    return j;
-};
+#include <regex>
 
 // Write from buffer to file
 size_t imgWriteback(char* buffp, size_t datasize, size_t itemct, void* userp) {
@@ -73,7 +52,7 @@ Apod ApodClient::getApod(){
     std::string url = "https://science.nasa.gov/wp-json/wp/v2/apod-basic/" 
                       + year.substr(2,2) + month + day;    
     
-    // Handle libcurl
+    // Handle libcurl 
     curl_global_init(CURL_GLOBAL_ALL);
     CURL *handle = curl_easy_init();
     curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
@@ -84,12 +63,24 @@ Apod ApodClient::getApod(){
 
     // Retry curl until connection is made
     CURLcode curlresponse = CURLE_FAILED_INIT;
-    std::chrono::milliseconds delay{1000};
+    std::chrono::seconds delay{10};
+    std::cout << "[INFO] Opening APOD request for " 
+              << day 
+              << "/" 
+              << month 
+              << "/" 
+              << year 
+    << std::endl;
     while(curlresponse){
         curlresponse = curl_easy_perform(handle);
         if(curlresponse){
+            std::cout << "[ERROR] Connection failed, retrying in " 
+                      << delay
+            << std::endl;
             std::this_thread::sleep_for(delay);
             delay *=2;
+        } else {
+            std::cout << "[INFO] APOD found!" << std::endl;
         }
     };
 
@@ -98,13 +89,24 @@ Apod ApodClient::getApod(){
     // Parse libcurl response
     nlohmann::json j = nlohmann::json::parse(response);
     
+    // Regex to remove html from descripttion
+    std::regex pattern(R"(<.*?>)");
+    std::string rawExplanation = j["explanation"];
+    std::string explanation = std::regex_replace(rawExplanation, pattern, "");
+
     // return Apod 
     Apod apod{
         .date = j["date"],
         .hdurl = j["hdurl"],
-        .media_type = j["media_type"]
+        .media_type = j["media_type"],
+        .title = j["title"],
+        .explanation = explanation
     };
     
+    if (j["media_type"] == "video"){
+        std::cerr << "Media type not supported, restoring yesterday's wallpaper..." << std::endl;
+        std::exit(EXIT_FAILURE);
+    }
     return apod;
 };
 
